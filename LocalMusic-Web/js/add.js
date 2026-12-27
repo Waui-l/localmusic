@@ -19,12 +19,25 @@ const folderOf = f => (f.webkitRelativePath || '').split('/').slice(0, -1).join(
 const stem = name => name.replace(/\.[^.]+$/, '').toLocaleLowerCase('de');
 const groupKey = g => (g.album ? `${norm(g.album)}|${norm(g.artist)}` : '');
 const nameList = names => (names.length > 5 ? `${names.slice(0, 5).join(', ')} und ${names.length - 5} weitere` : names.join(', '));
+const DISC_FOLDER = /^(?:cd|dis[ck])\s*[-_.]?\s*(\d{1,2})$/i;
 
-async function analyze(files, onStep) {
+/** Künstlerordner: Der gewählte Ordner ist der Künstler, jeder Unterordner darin ein Album. */
+function artistPlace(folder) {
+  const [artist, album = '', ...deeper] = folder.split('/').map(part => part.normalize('NFC'));
+  return {
+    artist, album,
+    albumFolder: album ? folder.split('/').slice(0, 2).join('/') : '',
+    disc: Number(deeper.at(-1)?.match(DISC_FOLDER)?.[1] ?? 0), // „CD1“, „Disc 2“ im Albumordner
+  };
+}
+
+async function analyze(files, onStep, asArtist) {
   const audio = files.filter(isAudio).sort((a, b) => compare(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name));
   const images = files.filter(isImage);
   const texts = files.filter(isText);
-  const waiting = new Set(groups.flatMap(g => g.entries.map(e => `${e.file.name}|${e.file.size}`)));
+  // Im Künstlerordner darf dieselbe Datei in zwei Albumordnern liegen (etwa Album und „Best of“).
+  const keyOf = (folder, file) => `${asArtist ? folder : ''}|${file.name}|${file.size}`;
+  const waiting = new Set(groups.flatMap(g => g.entries.map(e => keyOf(e.folder, e.file))));
   const entries = [];
   const duplicates = [];
   const unplayable = [];
@@ -32,7 +45,8 @@ async function analyze(files, onStep) {
 
   for (const [n, file] of audio.entries()) {
     onStep(n + 1, audio.length, file.name);
-    const key = `${file.name}|${file.size}`;
+    const folder = folderOf(file);
+    const key = keyOf(folder, file);
     if (waiting.has(key)) continue;
     if (isKnown(file)) {
       duplicates.push(file.name);
@@ -55,17 +69,22 @@ async function analyze(files, onStep) {
     }
     waiting.add(key);
     const guess = parseFileName(file.name);
-    const folder = folderOf(file);
+    const place = asArtist ? artistPlace(folder) : null;
+    // Im Künstlerordner ist „Intro - Teil 2“ ein Titel und nicht „Interpret - Titel“.
+    const guessTitle = place && guess.artist && norm(guess.artist) !== norm(place.artist) ? `${guess.artist} - ${guess.title}` : guess.title;
     const text = texts.find(t => folderOf(t) === folder && stem(t.name) === stem(file.name));
     entries.push({
       file, folder, duration,
-      title: tags.title || guess.title,
-      artist: tags.artist || tags.albumArtist || guess.artist,
-      albumArtist: tags.albumArtist,
-      album: tags.album || folder.split('/').pop() || '',
+      title: tags.title || guessTitle,
+      artist: tags.artist || tags.albumArtist || place?.artist || guess.artist,
+      albumArtist: place?.artist || tags.albumArtist,
+      // Im Künstlerordner geht der Unterordner vor der Angabe in der Datei.
+      album: place ? place.album || tags.album || '' : tags.album || folder.split('/').pop() || '',
+      albumFolder: place?.albumFolder ?? '',
+      suggest: place ? '' : folder.split('/')[0].normalize('NFC'), // Namensvorschlag für „Alle in ein Album“
       compilation: tags.compilation,
       trackNo: tags.trackNo || guess.trackNo,
-      discNo: tags.discNo || guess.discNo,
+      discNo: tags.discNo || place?.disc || guess.discNo,
       year: tags.year,
       released: tags.released,
       picture: tags.picture,
@@ -76,8 +95,10 @@ async function analyze(files, onStep) {
   // Cover: aus der Datei, sonst ein Bild aus demselben Ordner (cover.jpg, folder.jpg …).
   const rank = f => (/^(cover|folder|front|album)/i.test(f.name) ? 0 : 1);
   const imageFor = folder => images.filter(i => folderOf(i) === folder).sort((a, b) => rank(a) - rank(b) || compare(a.name, b.name))[0];
+  for (const e of entries) e.image = imageFor(e.folder) ?? null; // Bild aus dem Ordner des Titels
   for (const group of groupEntries(entries)) {
-    const cover = group.entries.find(e => e.picture)?.picture ?? imageFor(group.entries[0].folder) ?? null;
+    const { folder, albumFolder } = group.entries[0];
+    const cover = group.entries.find(e => e.picture)?.picture ?? imageFor(folder) ?? (albumFolder ? imageFor(albumFolder) : null) ?? null;
     const existing = groups.find(g => groupKey(g) === groupKey(group));
     if (existing) {
       existing.entries.push(...group.entries);
@@ -85,10 +106,11 @@ async function analyze(files, onStep) {
       existing.cover ??= cover;
     } else groups.push({ ...group, cover, open: false });
   }
-  return { duplicates, unplayable, found: audio.length, texts: texts.length };
+  const flat = asArtist && entries.length && entries.every(e => !e.albumFolder) ? entries[0].folder.split('/')[0] : '';
+  return { duplicates, unplayable, found: audio.length, texts: texts.length, flat };
 }
 
-export async function startAnalysis(files) {
+export async function startAnalysis(files, asArtist = false) {
   if (nav.section !== 'add' || nav.stack.length) go('add');
   if (busy) return;
   report = null;
@@ -99,8 +121,9 @@ export async function startAnalysis(files) {
       busy = `Prüfe ${n} von ${total}: ${name}`;
       const line = document.querySelector('.busy');
       if (line) line.textContent = busy;
-    });
+    }, asArtist);
     const notes = [];
+    if (result.flat) notes.push(`„${result.flat}“ hat keine Unterordner. Für ein einzelnes Album nimm „Ordner wählen“.`);
     if (result.duplicates.length) notes.push(`Schon vorhanden: ${nameList(result.duplicates)}`);
     if (result.unplayable.length) notes.push(`Nicht abspielbar und übersprungen: ${nameList(result.unplayable)}`);
     if (!result.found) {
@@ -118,13 +141,19 @@ export async function startAnalysis(files) {
 }
 
 // Ohne Bildtypen öffnet iOS direkt die Dateien-App statt erst nach der Fotomediathek zu fragen.
-function pick(directory) {
+function pick(directory, asArtist = false) {
   pickFiles({ directory, accept: directory ? '' : `${AUDIO_TYPES},.txt,.lrc` })
-    .then(files => { if (files.length) startAnalysis(files); });
+    .then(files => { if (files.length) startAnalysis(files, asArtist); });
 }
 
 async function mergeAll() {
-  const name = await promptDialog({ title: 'Alle in ein Album', placeholder: 'Name des Albums' });
+  // Ein gewählter Ordner gibt den Namen vor; bei mehreren stehen sie zum Antippen da.
+  const folders = [...new Set(groups.flatMap(g => g.entries.map(e => e.suggest)).filter(Boolean))];
+  const name = await promptDialog({
+    title: 'Alle in ein Album', placeholder: 'Name des Albums',
+    value: folders.length === 1 ? folders[0] : '',
+    suggestions: folders.length > 1 ? folders : [],
+  });
   if (!name) return;
   const entries = groups.flatMap(g => g.entries);
   groups = [{ album: name, artist: commonArtist(entries.map(e => e.artist)), entries, cover: groups.find(g => g.cover)?.cover ?? null, open: false }];
@@ -156,7 +185,7 @@ function card(group) {
       h('button', {
         class: 'art group-cover', 'aria-label': 'Cover wählen',
         onclick: () => pickFiles({ accept: 'image/*', multiple: false }).then(([file]) => {
-          if (file) { group.cover = file; render(); }
+          if (file) { group.cover = file; group.picked = true; render(); }
         }),
       }, group.cover ? h('img', { src: previewURL(group.cover), alt: '' }) : h('div', { class: 'ph' }, icon('image', 24))),
       h('div', { class: 'group-fields' },
@@ -185,7 +214,9 @@ async function doImport() {
 
 async function importAll() {
   const entries = groups.flatMap(g => g.entries.map(e => ({
-    ...e, albumTitle: g.album, albumArtist: g.artist, cover: g.cover ?? e.picture,
+    ...e, albumTitle: g.album, albumArtist: g.artist,
+    // Ohne Album behält jeder Titel sein eigenes Bild und erbt keines von einem anderen, außer du hast eines gewählt.
+    cover: g.album || g.picked ? g.cover ?? e.picture : e.picture ?? e.image,
   })));
   const { usage, quota } = await storageInfo();
   const need = entries.reduce((sum, e) => sum + e.file.size, 0);
@@ -196,7 +227,9 @@ async function importAll() {
   const before = state.lib.tracks.length;
   await runWithProgress('Musik hinzufügen', (progress, signal) => importEntries(entries, progress, signal));
   const added = state.lib.tracks.slice(before);
-  for (const g of groups) g.entries = g.entries.filter(e => !added.some(t => t.fileName === e.file.name && t.size === e.file.size));
+  // Importiert wird der Reihe nach: Die ersten added.length Einträge sind angekommen.
+  const done = new Set(groups.flatMap(g => g.entries).slice(0, added.length));
+  for (const g of groups) g.entries = g.entries.filter(e => !done.has(e));
   groups = groups.filter(g => g.entries.length);
   if (!groups.length) clearPreviews();
   if (added.length) {
@@ -223,8 +256,9 @@ export function addPage() {
     installHint(),
     h('div', { class: 'pick' },
       h('button', { class: 'btn primary big', onclick: () => pick(false) }, icon('plus'), 'Dateien wählen'),
-      h('button', { class: 'btn big', onclick: () => pick(true) }, icon('folder'), 'Ordner wählen')),
-    h('p', { class: 'dim small pad' }, 'MP3, M4A, FLAC, WAV und AIFF aus der Dateien-App, auch vom USB-Stick. Cover und Angaben werden aus den Dateien gelesen; bei „Ordner wählen“ auch ein Bild aus dem Ordner. Eine gleichnamige .txt-Datei, die du mitwählst, wird zum Liedtext. Titel aus dem Apple-Music-Abo sind geschützt und lassen sich nicht hinzufügen.'),
+      h('button', { class: 'btn big', onclick: () => pick(true) }, icon('folder'), 'Ordner wählen'),
+      h('button', { class: 'btn big', onclick: () => pick(true, true) }, icon('person'), 'Künstlerordner wählen')),
+    h('p', { class: 'dim small pad' }, 'MP3, M4A, FLAC, WAV und AIFF aus der Dateien-App, auch vom USB-Stick. Cover und Angaben werden aus den Dateien gelesen, bei einem Ordner auch ein Bild daraus. „Künstlerordner wählen“ macht den Ordner zum Künstler und jeden Unterordner zu einem Album. Eine gleichnamige .txt-Datei, die du mitwählst, wird zum Liedtext. Titel aus dem Apple-Music-Abo sind geschützt und lassen sich nicht hinzufügen.'),
     busy && h('p', { class: 'busy pad' }, busy),
     report && h('div', { class: 'hint' }, h('p', null, report)),
     groups.length > 0 && reviewList(),

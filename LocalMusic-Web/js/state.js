@@ -62,10 +62,17 @@ export const artistID = t => norm(artistName(t)) || UNKNOWN_ID;
 /** Alle Künstler mit ihren Titeln, alphabetisch; „Unbekannt“ zuletzt. */
 export function allArtists() {
   const map = new Map();
+  const add = (id, name, t) => {
+    if (!map.has(id)) map.set(id, { id, name, tracks: [] });
+    map.get(id).tracks.push(t);
+  };
   for (const t of state.lib.tracks) {
     const id = artistID(t);
-    if (!map.has(id)) map.set(id, { id, name: artistName(t) || UNKNOWN_ARTIST, tracks: [] });
-    map.get(id).tracks.push(t);
+    add(id, artistName(t) || UNKNOWN_ARTIST, t);
+    // Der Künstler eines Albums zeigt auch dessen Titel, bei denen ein anderer Interpret steht.
+    const owner = t.albumID && lookup().albums.get(t.albumID);
+    const main = owner && owner.artist !== VARIOUS ? mainArtist(owner.artist) : '';
+    if (main && norm(main) !== id) add(norm(main), main, t);
   }
   return [...map.values()].sort((a, b) => (a.id === UNKNOWN_ID) - (b.id === UNKNOWN_ID) || compare(a.name, b.name));
 }

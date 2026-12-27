@@ -119,6 +119,7 @@ export function promptDialog({ title, value = '', placeholder = '', ok = 'OK', s
       h('button', { type: 'submit', class: 'btn primary' }, ok)));
     const close = sheet(form, { top: true, onClose: () => resolve(answer) });
     input.focus();
+    if (value) input.setSelectionRange(0, value.length); // Vorschlag ist markiert: Lostippen ersetzt ihn
   });
 }
 

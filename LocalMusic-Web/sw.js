@@ -1,6 +1,6 @@
 // Hält die komplette App auf dem Gerät vor, damit sie ohne Netz und ohne Server startet.
 // Bei jeder Änderung an der App die Version erhöhen.
-const VERSION = 'localmusic-1.1.0';
+const VERSION = 'localmusic-1.2.0';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/actions.js', 'js/add.js', 'js/app.js', 'js/copy-worker.js', 'js/db.js', 'js/dom.js', 'js/files.js',
