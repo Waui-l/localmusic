@@ -4,7 +4,7 @@ import { confirmDialog, h } from './dom.js';
 import { countAlbums, countTracks, formatBytes } from './library.js';
 import { header } from './views.js';
 
-export const VERSION = '1.2';
+export const VERSION = '1.3';
 
 const toggle = (label, key) => h('label', { class: 'setting' }, h('span', null, label),
   h('input', { type: 'checkbox', class: 'switch', checked: state.prefs[key], onchange: e => setPref(key, e.target.checked) }));

@@ -6,6 +6,7 @@ import { albumPage, albumsPage, artistPage, artistsPage, homePage, markPlaying, 
 import { addPage, pendingCount, startAnalysis } from './add.js';
 import { settingsPage } from './settings.js';
 import * as player from './player.js';
+import { initTails } from './tail.js';
 import { closeNowPlaying, initNowPlaying, miniPlayer, nowPlayingOpen } from './nowplaying.js';
 
 const NAV = [
@@ -146,6 +147,7 @@ async function start() {
   wideQuery.addEventListener('change', () => render());
   render();
   await player.restore();
+  initTails(player.upNext);
   navigator.storage?.persist?.();
   navigator.serviceWorker?.register('./sw.js').catch(e => console.warn(e));
 }

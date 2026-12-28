@@ -1,11 +1,11 @@
 // Hält die komplette App auf dem Gerät vor, damit sie ohne Netz und ohne Server startet.
 // Bei jeder Änderung an der App die Version erhöhen.
-const VERSION = 'localmusic-1.2.0';
+const VERSION = 'localmusic-1.3.0';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/actions.js', 'js/add.js', 'js/app.js', 'js/copy-worker.js', 'js/db.js', 'js/dom.js', 'js/files.js',
   'js/library.js', 'js/nowplaying.js', 'js/player.js', 'js/router.js', 'js/settings.js', 'js/state.js',
-  'js/tags.js', 'js/views.js',
+  'js/tags.js', 'js/tail.js', 'js/views.js',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
 ];
 

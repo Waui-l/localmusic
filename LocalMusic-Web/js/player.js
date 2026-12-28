@@ -22,6 +22,7 @@ let failures = 0;
 let retried = { id: null, at: 0 };
 let savedAt = 0;
 let positionSavedAt = 0;
+let endTimer = 0;
 const POSITION_KEY = 'localmusic:position';
 export let airplayAvailable = false;
 
@@ -33,8 +34,14 @@ export const currentID = () => (q.pos >= 0 ? q.ids[q.order[q.pos]] : null);
 export const current = () => (currentID() ? track(currentID()) : null);
 export const isPlaying = () => !!url && !audio.paused;
 export const position = () => pendingSeek || audio.currentTime || 0;
-export const duration = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : current()?.duration ?? 0);
+export function duration() {
+  const full = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : current()?.duration ?? 0;
+  const stop = current()?.stop;
+  return stop && full - stop > 0.5 ? stop : full; // spürbar früher zu Ende: dann zählt das
+}
 export const modes = () => ({ shuffle: q.shuffle, repeat: q.repeat });
+/** Der laufende und die nächsten Titel. */
+export const upNext = () => q.order.slice(Math.max(0, q.pos), q.pos + 4).map(i => q.ids[i]);
 
 // ---- Warteschlange ----
 
@@ -138,6 +145,8 @@ function load(autoplay, at = 0) {
   if (!t) return;
   const file = state.files.get(t.id);
   const old = url;
+  if (t.stop && at > t.stop - 0.5) at = 0;
+  clearTimeout(endTimer);
   pendingSeek = at;
   seekTries = 0;
   note(0);
@@ -182,7 +191,7 @@ export const toggle = () => (isPlaying() ? pause() : resume());
 
 export function seek(time) {
   if (!current()) return;
-  const total = duration();
+  const total = Math.min(duration(), current().stop || Infinity);
   const target = Math.max(0, total ? Math.min(time, total - 0.3) : time);
   // Vor dem ersten Abspielen gilt die Stelle erst, wenn iOS sie bestätigt hat.
   pendingSeek = audio.readyState < 1 || !counted ? target : 0;
@@ -234,14 +243,41 @@ function wrapped() {
   return elapsed > 2 && lastTime + elapsed >= audio.duration - 1;
 }
 
+/**
+ * Schluss machen, bevor nach dem Ausfaden noch ein Störgeräusch kommt oder der Anfang wieder anspielt (siehe tail.js).
+ * Bei gesperrtem Display gehen Zeitgeber ungenau, dort zählt die letzte Zeitmeldung davor.
+ */
+function reachedStop() {
+  clearTimeout(endTimer);
+  const stop = current()?.stop;
+  if (!stop || audio.paused || ownSeek || pendingSeek || audio.readyState < 1) return false;
+  const left = stop - audio.currentTime;
+  const early = document.hidden && audio.duration - stop > 0.1 ? 0.25 : 0;
+  if (left <= early) return true;
+  if (left < 0.6) endTimer = setTimeout(() => { if (reachedStop()) handleEnd(); }, Math.max(5, left * 1000));
+  return false;
+}
+
+/** Zurück an den Anfang, falls loop das nicht schon getan hat. */
+function rewind() {
+  if (audio.currentTime < 1.5) return;
+  ownSeek = true;
+  audio.currentTime = 0;
+}
+
 function handleEnd() {
+  clearTimeout(endTimer);
   note(0);
   failures = 0;
-  if (q.repeat === 'one') return markPlayed(currentID()); // läuft durch loop von selbst weiter
-  const target = nextPos();
-  if (target === q.pos) return; // „alle wiederholen“ mit nur einem Titel
+  const target = q.repeat === 'one' ? q.pos : nextPos();
+  if (target === q.pos) { // dasselbe noch einmal, auch „alle wiederholen“ mit nur einem Titel
+    rewind();
+    if (q.repeat === 'one') markPlayed(currentID());
+    return;
+  }
   audio.pause();
   if (target == null) { // Ende der Liste
+    rewind();
     wantsPlay = false;
     emit('state');
     persist();
@@ -311,7 +347,7 @@ function updatePosition() {
   if (!Number.isFinite(audio.duration) || !(audio.duration > 0)) return;
   try {
     navigator.mediaSession?.setPositionState?.({
-      duration: audio.duration, playbackRate: 1, position: Math.min(audio.currentTime, audio.duration),
+      duration: duration(), playbackRate: 1, position: Math.min(audio.currentTime, duration()),
     });
   } catch { /* unkritisch */ }
 }
@@ -368,7 +404,7 @@ export function initPlayer() {
   } catch { /* älteres iOS */ }
 
   audio.addEventListener('timeupdate', () => {
-    if (wrapped()) return handleEnd();
+    if (wrapped() || reachedStop()) return handleEnd();
     if (pendingSeek && !audio.paused) applyPending();
     if (!ownSeek && !pendingSeek) note(audio.currentTime);
     emit('time');
@@ -406,6 +442,7 @@ export function initPlayer() {
     emit('state');
   });
   audio.addEventListener('pause', () => {
+    clearTimeout(endTimer);
     if (!audio.paused) return; // schon wieder gestartet (Titelwechsel)
     syncState();
     updatePosition();

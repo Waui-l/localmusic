@@ -368,6 +368,14 @@ export function markPlayed(id) {
   save(); // ohne Neuzeichnen, das übernimmt die nächste Navigation
 }
 
+/** Stelle, an der ein Titel aufhört (siehe tail.js). Ohne Neuzeichnen. */
+export function markStop(id, stop) {
+  const t = track(id);
+  if (!t) return;
+  t.stop = stop;
+  save();
+}
+
 export function resetHistory() {
   for (const x of [...state.lib.tracks, ...state.lib.albums]) x.lastPlayedAt = null;
   commit();
